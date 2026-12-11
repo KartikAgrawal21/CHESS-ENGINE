@@ -1,206 +1,239 @@
-
+# =============================================================================
+# movegen.py — move generation, attack detection, legality
+# =============================================================================
+#
+# 1. Precomputed tables (built once at import):
+#      KNIGHT_TARGETS[sq], KING_TARGETS[sq]  -> squares a knight/king reaches
+#      ROOK_RAYS[sq], BISHOP_RAYS[sq]        -> list of rays, each ordered
+#                                               outward from sq
+#      PAWN_ATTACKS[color][sq]               -> squares a pawn of color on sq hits
+#    They replace the old (row, col) arithmetic + on_board() checks, which were
+#    the biggest cost in the profile.
+#
+# 2. Pseudo-legal generation: piece rules only; may leave the king in check.
+#
+# 3. Legality filter. A pseudo-legal move is illegal only if it leaves our king
+#    attacked. When we are NOT in check, that can only happen if
+#      - the king itself moves,
+#      - a pinned piece moves (it shields the king from a slider), or
+#      - en passant (removes two pawns from one rank at once).
+#    So only those moves pay for make / is_square_attacked / unmake.
+# =============================================================================
 
 from board import (
     EMPTY, PAWN, KNIGHT, BISHOP, ROOK, QUEEN, KING,
     WHITE, BLACK, Board, CASTLE_WK, CASTLE_WQ, CASTLE_BK, CASTLE_BQ
 )
 
-KNIGHT_MOVES = [(-2,-1),(-2,1),(-1,-2),(-1,2),(1,-2),(1,2),(2,-1),(2,1)]
-BISHOP_DIRS  = [(-1,-1),(-1,1),(1,-1),(1,1)]
-ROOK_DIRS    = [(-1,0),(1,0),(0,-1),(0,1)]
-QUEEN_DIRS   = BISHOP_DIRS + ROOK_DIRS
-KING_DIRS    = QUEEN_DIRS
+# ── Precomputed tables ───────────────────────────────────────────────────────
+
+_ORTHO = [(-1, 0), (1, 0), (0, -1), (0, 1)]
+_DIAG = [(-1, -1), (-1, 1), (1, -1), (1, 1)]
+_KNIGHT = [(-2, -1), (-2, 1), (-1, -2), (-1, 2), (1, -2), (1, 2), (2, -1), (2, 1)]
 
 
-def on_board(r, c):
-    return 0 <= r < 8 and 0 <= c < 8
+def _targets(sq, deltas):
+    r, c = divmod(sq, 8)
+    return [(r + dr) * 8 + (c + dc) for dr, dc in deltas
+            if 0 <= r + dr < 8 and 0 <= c + dc < 8]
 
 
-def pseudo_legal_moves(board: Board, color: int):
+def _ray(sq, dr, dc):
+    r, c = divmod(sq, 8)
+    out = []
+    r, c = r + dr, c + dc
+    while 0 <= r < 8 and 0 <= c < 8:
+        out.append(r * 8 + c)
+        r, c = r + dr, c + dc
+    return out
+
+
+KNIGHT_TARGETS = [_targets(s, _KNIGHT) for s in range(64)]
+KING_TARGETS = [_targets(s, _ORTHO + _DIAG) for s in range(64)]
+ROOK_RAYS = [[r for r in (_ray(s, dr, dc) for dr, dc in _ORTHO) if r] for s in range(64)]
+BISHOP_RAYS = [[r for r in (_ray(s, dr, dc) for dr, dc in _DIAG) if r] for s in range(64)]
+QUEEN_RAYS = [ROOK_RAYS[s] + BISHOP_RAYS[s] for s in range(64)]
+# (ray, is_orthogonal) pairs, used by pin detection
+_KING_LINES = [[(r, True) for r in ROOK_RAYS[s]] + [(r, False) for r in BISHOP_RAYS[s]]
+               for s in range(64)]
+PAWN_ATTACKS = {
+    WHITE: [_targets(s, [(-1, -1), (-1, 1)]) for s in range(64)],
+    BLACK: [_targets(s, [(1, -1), (1, 1)]) for s in range(64)],
+}
+
+PROMOS = (QUEEN, ROOK, BISHOP, KNIGHT)
+
+# Kept for code that imported the old direction lists
+KNIGHT_MOVES = _KNIGHT
+BISHOP_DIRS = _DIAG
+ROOK_DIRS = _ORTHO
+QUEEN_DIRS = BISHOP_DIRS + ROOK_DIRS
+KING_DIRS = QUEEN_DIRS
+
+
+# ── Pseudo-legal generation ──────────────────────────────────────────────────
+
+def generate_moves(board, color, captures_only=False):
     """
-    Generate all pseudo-legal moves for `color` (does not filter checks).
-    Yields (from_sq, to_sq, promotion or None)
+    Pseudo-legal moves for `color` as a list of (from, to, promo).
+    captures_only=True gives captures (incl. en passant) and queen
+    promotions — the moves quiescence search looks at.
     """
-    for from_sq, piece in enumerate(board.squares):
+    sq = board.squares
+    moves = []
+    add = moves.append
+    ep = board.en_passant
+
+    for frm in range(64):
+        piece = sq[frm]
         if piece == EMPTY or piece[0] != color:
             continue
-        _, ptype = piece
-        r, c = divmod(from_sq, 8)
+        ptype = piece[1]
 
         if ptype == PAWN:
-            yield from _pawn_moves(board, from_sq, r, c, color)
+            _pawn_moves(sq, frm, color, ep, captures_only, add)
         elif ptype == KNIGHT:
-            yield from _knight_moves(board, from_sq, r, c, color)
-        elif ptype == BISHOP:
-            yield from _slider_moves(board, from_sq, r, c, color, BISHOP_DIRS)
-        elif ptype == ROOK:
-            yield from _slider_moves(board, from_sq, r, c, color, ROOK_DIRS)
-        elif ptype == QUEEN:
-            yield from _slider_moves(board, from_sq, r, c, color, QUEEN_DIRS)
+            for to in KNIGHT_TARGETS[frm]:
+                t = sq[to]
+                if t == EMPTY:
+                    if not captures_only:
+                        add((frm, to, None))
+                elif t[0] != color:
+                    add((frm, to, None))
         elif ptype == KING:
-            yield from _king_moves(board, from_sq, r, c, color)
-
-
-def _pawn_moves(board, from_sq, r, c, color):
-    direction = -1 if color == WHITE else 1
-    start_row  =  6 if color == WHITE else 1
-    promo_row  =  0 if color == WHITE else 7
-
-    # Single push
-    nr = r + direction
-    if on_board(nr, c) and board.squares[nr*8+c] == EMPTY:
-        if nr == promo_row:
-            for p in (QUEEN, ROOK, BISHOP, KNIGHT):
-                yield (from_sq, nr*8+c, p)
+            for to in KING_TARGETS[frm]:
+                t = sq[to]
+                if t == EMPTY:
+                    if not captures_only:
+                        add((frm, to, None))
+                elif t[0] != color:
+                    add((frm, to, None))
+            if not captures_only:
+                _castling_moves(board, frm, color, add)
         else:
-            yield (from_sq, nr*8+c, None)
-            # Double push from starting rank
-            if r == start_row:
-                nr2 = r + 2*direction
-                if board.squares[nr2*8+c] == EMPTY:
-                    yield (from_sq, nr2*8+c, None)
+            rays = (BISHOP_RAYS if ptype == BISHOP else
+                    ROOK_RAYS if ptype == ROOK else QUEEN_RAYS)[frm]
+            for ray in rays:
+                for to in ray:
+                    t = sq[to]
+                    if t == EMPTY:
+                        if not captures_only:
+                            add((frm, to, None))
+                    else:
+                        if t[0] != color:
+                            add((frm, to, None))
+                        break
+    return moves
 
-    # Captures (diagonal)
-    for dc in (-1, 1):
-        nc = c + dc
-        if not on_board(nr, nc):
-            continue
-        target_sq = nr*8+nc
-        target = board.squares[target_sq]
-        is_ep = (target_sq == board.en_passant)
-        if (target != EMPTY and target[0] != color) or is_ep:
-            if nr == promo_row:
-                for p in (QUEEN, ROOK, BISHOP, KNIGHT):
-                    yield (from_sq, target_sq, p)
+
+def _pawn_moves(sq, frm, color, ep, captures_only, add):
+    if color == WHITE:
+        step, start_row, promo_row = -8, 6, 0
+    else:
+        step, start_row, promo_row = 8, 1, 7
+    row = frm >> 3
+    to = frm + step
+    promotes = (to >> 3) == promo_row
+
+    # Pushes
+    if sq[to] == EMPTY:
+        if promotes:
+            if captures_only:
+                add((frm, to, QUEEN))
             else:
-                yield (from_sq, target_sq, None)
+                for p in PROMOS:
+                    add((frm, to, p))
+        elif not captures_only:
+            add((frm, to, None))
+            if row == start_row and sq[to + step] == EMPTY:
+                add((frm, to + step, None))
 
-
-def _knight_moves(board, from_sq, r, c, color):
-    for dr, dc in KNIGHT_MOVES:
-        nr, nc = r+dr, c+dc
-        if not on_board(nr, nc):
-            continue
-        target = board.squares[nr*8+nc]
-        if target == EMPTY or target[0] != color:
-            yield (from_sq, nr*8+nc, None)
-
-
-def _slider_moves(board, from_sq, r, c, color, directions):
-    for dr, dc in directions:
-        nr, nc = r+dr, c+dc
-        while on_board(nr, nc):
-            target = board.squares[nr*8+nc]
-            if target == EMPTY:
-                yield (from_sq, nr*8+nc, None)
+    # Captures
+    for to in PAWN_ATTACKS[color][frm]:
+        t = sq[to]
+        if (t != EMPTY and t[0] != color) or to == ep:
+            if promotes:
+                if captures_only:
+                    add((frm, to, QUEEN))
+                else:
+                    for p in PROMOS:
+                        add((frm, to, p))
             else:
-                if target[0] != color:
-                    yield (from_sq, nr*8+nc, None)  # capture
-                break  # blocked
-            nr += dr
-            nc += dc
+                add((frm, to, None))
 
 
-def _king_moves(board, from_sq, r, c, color):
-    for dr, dc in KING_DIRS:
-        nr, nc = r+dr, c+dc
-        if not on_board(nr, nc):
-            continue
-        target = board.squares[nr*8+nc]
-        if target == EMPTY or target[0] != color:
-            yield (from_sq, nr*8+nc, None)
-
-    # Castling
-    if color == WHITE and from_sq == 60:
-        # Kingside
-        if (board.castling & CASTLE_WK
-                and board.squares[61] == EMPTY
-                and board.squares[62] == EMPTY
+def _castling_moves(board, frm, color, add):
+    sq = board.squares
+    rights = board.castling
+    if color == WHITE:
+        if frm != 60 or not rights & (CASTLE_WK | CASTLE_WQ):
+            return
+        if (rights & CASTLE_WK and sq[61] == EMPTY and sq[62] == EMPTY
                 and not is_square_attacked(board, 60, BLACK)
                 and not is_square_attacked(board, 61, BLACK)
                 and not is_square_attacked(board, 62, BLACK)):
-            yield (60, 62, None)
-        # Queenside
-        if (board.castling & CASTLE_WQ
-                and board.squares[59] == EMPTY
-                and board.squares[58] == EMPTY
-                and board.squares[57] == EMPTY
+            add((60, 62, None))
+        if (rights & CASTLE_WQ and sq[59] == EMPTY and sq[58] == EMPTY
+                and sq[57] == EMPTY
                 and not is_square_attacked(board, 60, BLACK)
                 and not is_square_attacked(board, 59, BLACK)
                 and not is_square_attacked(board, 58, BLACK)):
-            yield (60, 58, None)
-
-    elif color == BLACK and from_sq == 4:
-        # Kingside
-        if (board.castling & CASTLE_BK
-                and board.squares[5] == EMPTY
-                and board.squares[6] == EMPTY
+            add((60, 58, None))
+    else:
+        if frm != 4 or not rights & (CASTLE_BK | CASTLE_BQ):
+            return
+        if (rights & CASTLE_BK and sq[5] == EMPTY and sq[6] == EMPTY
                 and not is_square_attacked(board, 4, WHITE)
                 and not is_square_attacked(board, 5, WHITE)
                 and not is_square_attacked(board, 6, WHITE)):
-            yield (4, 6, None)
-        # Queenside
-        if (board.castling & CASTLE_BQ
-                and board.squares[3] == EMPTY
-                and board.squares[2] == EMPTY
-                and board.squares[1] == EMPTY
+            add((4, 6, None))
+        if (rights & CASTLE_BQ and sq[3] == EMPTY and sq[2] == EMPTY
+                and sq[1] == EMPTY
                 and not is_square_attacked(board, 4, WHITE)
                 and not is_square_attacked(board, 3, WHITE)
                 and not is_square_attacked(board, 2, WHITE)):
-            yield (4, 2, None)
+            add((4, 2, None))
 
 
-def is_square_attacked(board: Board, sq: int, by_color: int) -> bool:
-    """Return True if `sq` is attacked by any piece of `by_color`."""
-    r, c = divmod(sq, 8)
+def pseudo_legal_moves(board: Board, color: int):
+    """Backward-compatible name for generate_moves."""
+    return generate_moves(board, color)
 
-    # Knight attacks
-    for dr, dc in KNIGHT_MOVES:
-        nr, nc = r+dr, c+dc
-        if on_board(nr, nc):
-            p = board.squares[nr*8+nc]
-            if p != EMPTY and p == (by_color, KNIGHT):
-                return True
 
-    # Slider attacks (bishop/queen diagonals)
-    for dr, dc in BISHOP_DIRS:
-        nr, nc = r+dr, c+dc
-        while on_board(nr, nc):
-            p = board.squares[nr*8+nc]
+# ── Attacks ──────────────────────────────────────────────────────────────────
+
+def is_square_attacked(board: Board, target: int, by_color: int) -> bool:
+    """True if `target` is attacked by any piece of `by_color`."""
+    sq = board.squares
+
+    # A pawn of by_color attacks target from the squares a pawn of the
+    # other colour standing on target would attack.
+    pawn = (by_color, PAWN)
+    for s in PAWN_ATTACKS[-by_color][target]:
+        if sq[s] == pawn:
+            return True
+    knight = (by_color, KNIGHT)
+    for s in KNIGHT_TARGETS[target]:
+        if sq[s] == knight:
+            return True
+    for ray in ROOK_RAYS[target]:
+        for s in ray:
+            p = sq[s]
             if p != EMPTY:
-                if p[0] == by_color and p[1] in (BISHOP, QUEEN):
+                if p[0] == by_color and (p[1] == ROOK or p[1] == QUEEN):
                     return True
                 break
-            nr += dr; nc += dc
-
-    # Slider attacks (rook/queen straights)
-    for dr, dc in ROOK_DIRS:
-        nr, nc = r+dr, c+dc
-        while on_board(nr, nc):
-            p = board.squares[nr*8+nc]
+    for ray in BISHOP_RAYS[target]:
+        for s in ray:
+            p = sq[s]
             if p != EMPTY:
-                if p[0] == by_color and p[1] in (ROOK, QUEEN):
+                if p[0] == by_color and (p[1] == BISHOP or p[1] == QUEEN):
                     return True
                 break
-            nr += dr; nc += dc
-
-    # King attacks
-    for dr, dc in KING_DIRS:
-        nr, nc = r+dr, c+dc
-        if on_board(nr, nc):
-            p = board.squares[nr*8+nc]
-            if p != EMPTY and p == (by_color, KING):
-                return True
-
-    # Pawn attacks
-    pawn_dir = 1 if by_color == WHITE else -1  # direction pawns ATTACK from
-    for dc in (-1, 1):
-        nr, nc = r+pawn_dir, c+dc
-        if on_board(nr, nc):
-            p = board.squares[nr*8+nc]
-            if p != EMPTY and p == (by_color, PAWN):
-                return True
-
+    king = (by_color, KING)
+    for s in KING_TARGETS[target]:
+        if sq[s] == king:
+            return True
     return False
 
 
@@ -208,29 +241,65 @@ def is_in_check(board: Board, color: int) -> bool:
     return is_square_attacked(board, board.king_sq[color], -color)
 
 
+def pinned_pieces(board: Board, color: int) -> set:
+    """Squares of `color` pieces pinned against their own king."""
+    sq = board.squares
+    pinned = set()
+    for ray, ortho in _KING_LINES[board.king_sq[color]]:
+        own = -1
+        for s in ray:
+            p = sq[s]
+            if p == EMPTY:
+                continue
+            if p[0] == color:
+                if own >= 0:
+                    break          # two own pieces: no pin on this ray
+                own = s
+            else:
+                if own >= 0 and (p[1] == QUEEN or
+                                 p[1] == (ROOK if ortho else BISHOP)):
+                    pinned.add(own)
+                break
+    return pinned
+
+
+# ── Legal moves ──────────────────────────────────────────────────────────────
+
+def filter_legal(board: Board, moves, color: int, in_check: bool):
+    """Keep the moves of `moves` that do not leave `color`'s king attacked."""
+    king = board.king_sq[color]
+    pinned = pinned_pieces(board, color)
+    ep = board.en_passant
+    sq = board.squares
+    legal = []
+    for m in moves:
+        frm = m[0]
+        if (not in_check and frm != king and frm not in pinned
+                and not (m[1] == ep and sq[frm][1] == PAWN)):
+            legal.append(m)
+            continue
+        board.make_move(m)
+        if not is_square_attacked(board, board.king_sq[color], -color):
+            legal.append(m)
+        board.unmake_move()
+    return legal
+
+
 def legal_moves(board: Board, color: int = None):
-    """
-    Return a list of all fully legal moves for `color` (defaults to board.turn).
-    Filters out moves that leave own king in check.
-    """
+    """All fully legal moves for `color` (defaults to the side to move)."""
     if color is None:
         color = board.turn
-    result = []
-    for move in pseudo_legal_moves(board, color):
-        board.make_move(move)
-        if not is_in_check(board, color):
-            result.append(move)
-        board.unmake_move()
-    return result
+    in_check = is_in_check(board, color)
+    return filter_legal(board, generate_moves(board, color), color, in_check)
 
 
 def is_checkmate(board: Board, color: int = None) -> bool:
     if color is None:
         color = board.turn
-    return is_in_check(board, color) and len(legal_moves(board, color)) == 0
+    return is_in_check(board, color) and not legal_moves(board, color)
 
 
 def is_stalemate(board: Board, color: int = None) -> bool:
     if color is None:
         color = board.turn
-    return not is_in_check(board, color) and len(legal_moves(board, color)) == 0
+    return not is_in_check(board, color) and not legal_moves(board, color)
