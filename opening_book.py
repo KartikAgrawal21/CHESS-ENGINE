@@ -1,5 +1,8 @@
 
+import random
+
 from board import Board
+from movegen import legal_moves
 
 def _sq(name: str) -> int:
     col = "abcdefgh".index(name[0])
@@ -18,8 +21,8 @@ BOOK_LINES = [
 
     # Ruy Lopez (main line)
     _line("e2e4","e7e5","g1f3","b8c6","f1b5","a7a6","b5a4","g8f6","e1g1","f8e7","f1e1","b7b5","a4b3","d7d6","c2c3","e8g8"),
-    # Ruy Lopez (Berlin)
-    _line("e2e4","e7e5","g1f3","b8c6","f1b5","g8f6","e1g1","f6e4","d1e2","e4d6","f3e5","f8e7","b5f1","e7f6"),
+    # Ruy Lopez (Berlin Wall)
+    _line("e2e4","e7e5","g1f3","b8c6","f1b5","g8f6","e1g1","f6e4","d2d4","e4d6","b5c6","d7c6","d4e5","d6f5","d1d8","e8d8"),
     # Italian / Giuoco Piano
     _line("e2e4","e7e5","g1f3","b8c6","f1c4","f8c5","c2c3","g8f6","d2d4","e5d4","c3d4","c5b4","c1d2","b4d2","b1d2"),
     # Italian (Two Knights)
@@ -29,7 +32,7 @@ BOOK_LINES = [
     # King's Gambit
     _line("e2e4","e7e5","f2f4","e5f4","g1f3","d7d5","e4d5","g8f6","f1b5","c8d7"),
     # Sicilian Najdorf
-    _line("e2e4","c7c5","g1f3","d7d6","d2d4","c5d4","f3d4","g8f6","b1c3","a7a5","c1g5","e7e6","f2f4","d8b6"),
+    _line("e2e4","c7c5","g1f3","d7d6","d2d4","c5d4","f3d4","g8f6","b1c3","a7a6","c1g5","e7e6","f2f4","d8b6"),
     # Sicilian Dragon
     _line("e2e4","c7c5","g1f3","d7d6","d2d4","c5d4","f3d4","g8f6","b1c3","g7g6","c1e3","f8g7","f2f3","e8g8","d1d2","b8c6"),
     # Sicilian Scheveningen
@@ -83,35 +86,40 @@ BOOK_LINES = [
 
 class OpeningBook:
     """
-    Looks up the current game move sequence in the book.
-    If a match is found, returns the next book move (from_sq, to_sq, None).
+    Position-keyed book: Zobrist hash -> list of book moves.
+
+    Keying on the position (not on the move sequence) means the book also
+    works after transpositions and for positions set up by a GUI via UCI.
     """
 
-    def __init__(self):
-        # Build prefix map: tuple_of_moves_so_far → list_of_next_moves
-        self._table: dict[tuple, list] = {}
-        for line in BOOK_LINES:
-            for i in range(len(line)):
-                prefix = tuple(line[:i])
-                nxt    = line[i]
-                if prefix not in self._table:
-                    self._table[prefix] = []
-                if nxt not in self._table[prefix]:
-                    self._table[prefix].append(nxt)
+    def __init__(self, lines=None, seed=None):
+        self._table = {}
+        self.illegal = []                 # (line_index, ply) of bad book moves
+        self._rng = random.Random(seed)
+        for li, line in enumerate(BOOK_LINES if lines is None else lines):
+            board = Board()
+            for ply, (frm, to) in enumerate(line):
+                move = next((m for m in legal_moves(board)
+                             if m[0] == frm and m[1] == to), None)
+                if move is None:
+                    self.illegal.append((li, ply + 1))
+                    break
+                bucket = self._table.setdefault(board.hash, [])
+                if move not in bucket:
+                    bucket.append(move)
+                board.make_move(move)
 
-    def lookup(self, game_moves: list) -> tuple | None:
-        """
-        game_moves: list of (from_sq, to_sq) pairs played so far.
-        Returns (from_sq, to_sq, None) or None if out of book.
-        """
-        import random
-        key = tuple((m[0], m[1]) for m in game_moves)
-        candidates = self._table.get(key, [])
-        if candidates:
-            from_sq, to_sq = random.choice(candidates)
-            return (from_sq, to_sq, None)
-        return None
+    def lookup(self, board):
+        """A random book move for this position, or None if out of book."""
+        candidates = self._table.get(board.hash)
+        if not candidates:
+            return None
+        legal = legal_moves(board)
+        candidates = [m for m in candidates if m in legal]
+        return self._rng.choice(candidates) if candidates else None
 
-    def in_book(self, game_moves: list) -> bool:
-        key = tuple((m[0], m[1]) for m in game_moves)
-        return key in self._table
+    def in_book(self, board) -> bool:
+        return board.hash in self._table
+
+    def __len__(self):
+        return len(self._table)

@@ -19,6 +19,8 @@ BANNER = r"""
  ╚═════╝╚═╝  ╚═╝╚══════╝╚══════╝╚══════╝    ╚═════╝  ╚═════╝    ╚═╝   
 """
 
+LEVEL_MOVETIME = {"1": 500, "2": 1000, "3": 3000, "4": 10000}   # milliseconds
+
 HELP_TEXT = """
 Commands:
   <move>     — Enter a move (e.g. e2e4, Nf3, O-O, e7e8q)
@@ -70,13 +72,13 @@ def play():
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     print_banner()
 
-    # Choose difficulty
-    print("  Difficulty (search depth):")
-    print("  1 = Easy (~1200)  2 = Medium (~1500)  3 = Hard (~1800)  4 = Expert (~2000+)")
+    # Choose thinking time (levels are not calibrated to any rating)
+    print("  Level (thinking time per move):")
+    print("  1 = 0.5 s   2 = 1 s   3 = 3 s   4 = 10 s")
     while True:
-        d = input("  Choose [1-4, default 3]: ").strip() or "3"
-        if d in "1234":
-            depth = int(d)
+        d = input("  Choose [1-4, default 2]: ").strip() or "2"
+        if d in ("1", "2", "3", "4"):
+            movetime = LEVEL_MOVETIME[d]
             break
         print("  Please enter 1, 2, 3, or 4.")
 
@@ -91,11 +93,11 @@ def play():
 
     player_color = WHITE if side == "w" else BLACK
     board  = Board()
-    engine = Engine(depth=depth)
+    engine = Engine(depth=None)
     move_history = []   # list of (san_notation, from, to)
 
     print(f"\n  You play as {'White' if player_color == WHITE else 'Black'}")
-    print(f"  Engine depth: {depth}  |  {HELP_TEXT}")
+    print(f"  Engine time per move: {movetime / 1000:g} s  |  {HELP_TEXT}")
 
     while True:
         board.display()
@@ -123,7 +125,7 @@ def play():
         if board.turn != player_color:
             print("  Bot is thinking...", end="", flush=True)
             t0   = time.time()
-            move = engine.find_best_move(board)
+            move = engine.find_best_move(board, movetime=movetime)
             dt   = time.time() - t0
 
             if move is None:
@@ -132,7 +134,6 @@ def play():
 
             board_copy_for_notation = board.copy()
             board.make_move(move)
-            engine.register_move(move)
             san = format_move(board_copy_for_notation, move, board)
             move_history.append((san, move[0], move[1]))
 
@@ -169,14 +170,13 @@ def play():
                 continue
             board.unmake_move()  # undo bot's move
             board.unmake_move()  # undo player's move
-            engine.game_moves = engine.game_moves[:-2]
             move_history = move_history[:-2]
             print("  Last two moves undone.\n")
             continue
 
         if cmd == "hint":
             print("  Thinking of a hint...", end="", flush=True)
-            hint = engine.find_best_move(board)
+            hint = engine.find_best_move(board, movetime=movetime)
             if hint:
                 board_snap = board.copy()
                 board.make_move(hint)
@@ -195,7 +195,6 @@ def play():
 
         board_snap = board.copy()
         board.make_move(move)
-        engine.register_move(move)
         san = format_move(board_snap, move, board)
         move_history.append((san, move[0], move[1]))
         print(f"  You played: {san}\n")
