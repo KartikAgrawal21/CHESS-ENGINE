@@ -5,6 +5,29 @@ from movegen import legal_moves, is_in_check, is_checkmate
 
 PIECE_LETTER = {'N': KNIGHT, 'B': BISHOP, 'R': ROOK, 'Q': QUEEN, 'K': KING}
 PROMO_LETTER = {'q': QUEEN,  'r': ROOK,   'b': BISHOP, 'n': KNIGHT}
+PROMO_CHAR   = {v: k for k, v in PROMO_LETTER.items()}
+
+
+def move_to_uci(move) -> str:
+    """(from, to, promo) -> 'e2e4' / 'e7e8q' (UCI long algebraic)."""
+    from_sq, to_sq, promo = move
+    s = Board.name(from_sq) + Board.name(to_sq)
+    return s + PROMO_CHAR[promo] if promo else s
+
+
+def uci_to_move(text: str, board: Board):
+    """'e2e4' / 'e7e8q' -> the matching legal move, or None."""
+    text = text.strip().lower()
+    if len(text) not in (4, 5):
+        return None
+    try:
+        from_sq = Board.from_name(text[0:2])
+        to_sq = Board.from_name(text[2:4])
+    except ValueError:
+        return None
+    promo = PROMO_LETTER.get(text[4]) if len(text) == 5 else None
+    move = (from_sq, to_sq, promo)
+    return move if move in legal_moves(board) else None
 
 
 def parse_move(notation: str, board: Board):

@@ -2,7 +2,7 @@
 
 from board import (
     EMPTY, PAWN, KNIGHT, BISHOP, ROOK, QUEEN, KING,
-    WHITE, BLACK, Board
+    WHITE, BLACK, Board, CASTLE_WK, CASTLE_WQ, CASTLE_BK, CASTLE_BQ
 )
 
 KNIGHT_MOVES = [(-2,-1),(-2,1),(-1,-2),(-1,2),(1,-2),(1,2),(2,-1),(2,1)]
@@ -113,7 +113,7 @@ def _king_moves(board, from_sq, r, c, color):
     # Castling
     if color == WHITE and from_sq == 60:
         # Kingside
-        if (board.castling['K']
+        if (board.castling & CASTLE_WK
                 and board.squares[61] == EMPTY
                 and board.squares[62] == EMPTY
                 and not is_square_attacked(board, 60, BLACK)
@@ -121,7 +121,7 @@ def _king_moves(board, from_sq, r, c, color):
                 and not is_square_attacked(board, 62, BLACK)):
             yield (60, 62, None)
         # Queenside
-        if (board.castling['Q']
+        if (board.castling & CASTLE_WQ
                 and board.squares[59] == EMPTY
                 and board.squares[58] == EMPTY
                 and board.squares[57] == EMPTY
@@ -132,7 +132,7 @@ def _king_moves(board, from_sq, r, c, color):
 
     elif color == BLACK and from_sq == 4:
         # Kingside
-        if (board.castling['k']
+        if (board.castling & CASTLE_BK
                 and board.squares[5] == EMPTY
                 and board.squares[6] == EMPTY
                 and not is_square_attacked(board, 4, WHITE)
@@ -140,7 +140,7 @@ def _king_moves(board, from_sq, r, c, color):
                 and not is_square_attacked(board, 6, WHITE)):
             yield (4, 6, None)
         # Queenside
-        if (board.castling['q']
+        if (board.castling & CASTLE_BQ
                 and board.squares[3] == EMPTY
                 and board.squares[2] == EMPTY
                 and board.squares[1] == EMPTY
@@ -205,10 +205,7 @@ def is_square_attacked(board: Board, sq: int, by_color: int) -> bool:
 
 
 def is_in_check(board: Board, color: int) -> bool:
-    king_sq = board.find_king(color)
-    if king_sq is None:
-        return True  # shouldn't happen in legal play
-    return is_square_attacked(board, king_sq, -color)
+    return is_square_attacked(board, board.king_sq[color], -color)
 
 
 def legal_moves(board: Board, color: int = None):

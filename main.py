@@ -3,6 +3,7 @@
 # main.py — Command-line chess game loop
 # =============================================================================
 
+import sys
 import time
 from board  import Board, WHITE, BLACK, PIECE_SYMBOLS
 from movegen import legal_moves, is_checkmate, is_stalemate, is_in_check
@@ -44,6 +45,10 @@ def game_over_message(board: Board) -> str | None:
         return "  ½  Stalemate — draw!"
     if board.halfmove >= 100:
         return "  ½  Draw by 50-move rule!"
+    if board.repetition_count() >= 2:
+        return "  ½  Draw by threefold repetition!"
+    if board.is_insufficient_material():
+        return "  ½  Draw by insufficient material!"
     return None
 
 
@@ -60,6 +65,9 @@ def display_moves(board: Board):
 
 
 def play():
+    # Windows consoles/pipes may default to cp1252, which cannot print the board.
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     print_banner()
 
     # Choose difficulty
@@ -88,9 +96,6 @@ def play():
 
     print(f"\n  You play as {'White' if player_color == WHITE else 'Black'}")
     print(f"  Engine depth: {depth}  |  {HELP_TEXT}")
-
-    # Initialise Zobrist hash from starting position
-    engine.init_hash(board)
 
     while True:
         board.display()
@@ -125,11 +130,8 @@ def play():
                 print("\n  Bot has no moves.")
                 break
 
-            board_copy_for_notation = _copy_board_state(board)
-            ep_before       = board.en_passant
-            castling_before = dict(board.castling)
-            captured        = board.make_move(move)
-            engine._push_hash(board, move, captured, ep_before, castling_before)
+            board_copy_for_notation = board.copy()
+            board.make_move(move)
             engine.register_move(move)
             san = format_move(board_copy_for_notation, move, board)
             move_history.append((san, move[0], move[1]))
@@ -167,10 +169,6 @@ def play():
                 continue
             board.unmake_move()  # undo bot's move
             board.unmake_move()  # undo player's move
-            if len(engine._pos_history) > 2:
-                engine._pos_history.pop()
-                engine._pos_history.pop()
-                engine._hash = engine._pos_history[-1]
             engine.game_moves = engine.game_moves[:-2]
             move_history = move_history[:-2]
             print("  Last two moves undone.\n")
@@ -180,7 +178,7 @@ def play():
             print("  Thinking of a hint...", end="", flush=True)
             hint = engine.find_best_move(board)
             if hint:
-                board_snap = _copy_board_state(board)
+                board_snap = board.copy()
                 board.make_move(hint)
                 san = format_move(board_snap, hint, board)
                 board.unmake_move()
@@ -195,28 +193,12 @@ def play():
             print(f"  ✗  '{raw}' is not a legal move. Type 'moves' to see all legal moves.\n")
             continue
 
-        board_snap = _copy_board_state(board)
-        ep_before       = board.en_passant
-        castling_before = dict(board.castling)
-        captured        = board.make_move(move)
-        engine._push_hash(board, move, captured, ep_before, castling_before)
+        board_snap = board.copy()
+        board.make_move(move)
         engine.register_move(move)
         san = format_move(board_snap, move, board)
         move_history.append((san, move[0], move[1]))
         print(f"  You played: {san}\n")
-
-
-def _copy_board_state(board: Board) -> Board:
-    """Shallow snapshot of board for notation formatting."""
-    snap = Board.__new__(Board)
-    snap.squares    = board.squares[:]
-    snap.turn       = board.turn
-    snap.castling   = dict(board.castling)
-    snap.en_passant = board.en_passant
-    snap.halfmove   = board.halfmove
-    snap.fullmove   = board.fullmove
-    snap.history    = []
-    return snap
 
 
 if __name__ == "__main__":

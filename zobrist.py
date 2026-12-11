@@ -1,74 +1,71 @@
 # =============================================================================
-# zobrist.py — Zobrist hashing for fast, incremental position fingerprinting
+# zobrist.py — Zobrist hashing keys
 # =============================================================================
 #
-# Instead of hashing the whole board string (slow), we XOR random 64-bit
-# numbers for each piece/square combination. Updating after a move is O(1):
-# just XOR out the old piece and XOR in the new one.
+# Every (piece, square) pair gets a random 64-bit number. The hash of a
+# position is the XOR of the numbers of everything that is "on":
 #
-# Key space:
-#   pieces     : 12 piece types × 64 squares
-#   side       : 1 number (XOR when it's Black's turn)
-#   castling   : 4 numbers (one per right)
-#   en passant : 8 numbers (one per file)
+#   pieces     : 12 piece kinds x 64 squares
+#   side       : SIDE_KEY is XORed in when it is Black's turn
+#   castling   : one key per castling-rights bitmask (16 combinations)
+#   en passant : one key per file, only when an en-passant capture is possible
+#
+# XOR is its own inverse, so a move only XORs out what left a square and XORs
+# in what arrived: O(1) per move. Board.make_move does that incrementally;
+# compute_hash() below recomputes from scratch and is used to verify it.
 # =============================================================================
 
 import random
 
-_rng = random.Random(20250101)   # fixed seed → reproducible keys
+from board_constants import (
+    PAWN, KNIGHT, BISHOP, ROOK, QUEEN, KING, WHITE, BLACK,
+    CASTLE_WK, CASTLE_WQ, CASTLE_BK, CASTLE_BQ,
+)
+
+_rng = random.Random(20250101)   # fixed seed -> reproducible keys
+
 
 def _rand():
     return _rng.getrandbits(64)
 
-# ── Tables ───────────────────────────────────────────────────────────────────
 
-from board import PAWN, KNIGHT, BISHOP, ROOK, QUEEN, KING, WHITE, BLACK
+# ZOBRIST[(color, piece_type)][square] -> 64-bit key
+ZOBRIST = {}
+for _color in (WHITE, BLACK):
+    for _ptype in (PAWN, KNIGHT, BISHOP, ROOK, QUEEN, KING):
+        ZOBRIST[(_color, _ptype)] = [_rand() for _ in range(64)]
 
-# Map (color, piece_type) → index 0–11
-_PIECE_INDEX = {
-    (WHITE, PAWN):   0, (WHITE, KNIGHT): 1, (WHITE, BISHOP): 2,
-    (WHITE, ROOK):   3, (WHITE, QUEEN):  4, (WHITE, KING):   5,
-    (BLACK, PAWN):   6, (BLACK, KNIGHT): 7, (BLACK, BISHOP): 8,
-    (BLACK, ROOK):   9, (BLACK, QUEEN): 10, (BLACK, KING):  11,
-}
+SIDE_KEY = _rand()   # XOR this when it is Black's turn
 
-# PIECE_SQ[piece_idx][square] = random 64-bit int
-PIECE_SQ  = [[_rand() for _ in range(64)] for _ in range(12)]
+# One base key per right; the key of a rights mask is the XOR of its bits.
+_BASE_CASTLE = {CASTLE_WK: _rand(), CASTLE_WQ: _rand(),
+                CASTLE_BK: _rand(), CASTLE_BQ: _rand()}
+CASTLE_KEYS = []
+for _mask in range(16):
+    _k = 0
+    for _bit, _key in _BASE_CASTLE.items():
+        if _mask & _bit:
+            _k ^= _key
+    CASTLE_KEYS.append(_k)
 
-SIDE_KEY  = _rand()   # XOR this when it is Black's turn
-
-# Castling: K, Q, k, q
-CASTLE_KEYS = {
-    'K': _rand(), 'Q': _rand(),
-    'k': _rand(), 'q': _rand(),
-}
-
-# En passant: index by file (0=a … 7=h)
+# En passant: indexed by file (0 = a ... 7 = h)
 EP_KEYS = [_rand() for _ in range(8)]
 
 
-# ── Helper functions ──────────────────────────────────────────────────────────
-
-def piece_key(piece, sq: int) -> int:
+def piece_key(piece, sq):
     """XOR contribution of one piece on one square."""
-    return PIECE_SQ[_PIECE_INDEX[piece]][sq]
+    return ZOBRIST[piece][sq]
 
 
-def compute_hash(board) -> int:
-    """
-    Compute the full Zobrist hash from scratch.
-    Use this once at the start; then update incrementally.
-    """
+def compute_hash(board):
+    """Full Zobrist hash from scratch (slow; used for setup and tests)."""
     h = 0
     for sq, piece in enumerate(board.squares):
-        if piece != 0:   # EMPTY == 0
-            h ^= PIECE_SQ[_PIECE_INDEX[piece]][sq]
+        if piece != 0:
+            h ^= ZOBRIST[piece][sq]
     if board.turn == BLACK:
         h ^= SIDE_KEY
-    for right, active in board.castling.items():
-        if active:
-            h ^= CASTLE_KEYS[right]
+    h ^= CASTLE_KEYS[board.castling]
     if board.en_passant is not None:
-        file = board.en_passant % 8
-        h ^= EP_KEYS[file]
+        h ^= EP_KEYS[board.en_passant & 7]
     return h
