@@ -56,12 +56,14 @@ for _d in range(1, MAX_PLY):
     for _m in range(1, 64):
         _LMR[_d][_m] = int(0.75 + math.log(_d) * math.log(_m) / 2.25)
 
+# Defaults chosen from measured matches (docs/RESULTS.md): all four pruning
+# features together beat all-off by +72 Elo (95% CI +28..+119, 200 games).
 DEFAULT_OPTIONS = {
     "OwnBook": True,
-    "NullMove": False,
-    "LMR": False,
-    "PVS": False,
-    "Aspiration": False,
+    "NullMove": True,
+    "LMR": True,
+    "PVS": True,
+    "Aspiration": True,
     "Killers": True,
     "History": True,
 }

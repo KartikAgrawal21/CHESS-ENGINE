@@ -1,0 +1,13 @@
+         3166883 function calls (3114017 primitive calls) in 6.082 seconds
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+    48025    1.877    0.000    2.713    0.000 C:\Users\agraw\CHESS-ENGINE\evaluation.py:124(evaluate)
+    37006    0.728    0.000    1.059    0.000 C:\Users\agraw\CHESS-ENGINE\movegen.py:76(generate_moves)
+   106906    0.471    0.000    0.534    0.000 C:\Users\agraw\CHESS-ENGINE\board.py:214(make_move)
+47994/11928    0.353    0.000    4.543    0.000 C:\Users\agraw\CHESS-ENGINE\engine.py:365(quiescence)
+     5014    0.297    0.000    0.434    0.000 C:\Users\agraw\CHESS-ENGINE\evaluation.py:54(_pawn_structure)
+    96050    0.269    0.000    0.318    0.000 C:\Users\agraw\CHESS-ENGINE\evaluation.py:107(_shield)
+    37006    0.268    0.000    0.925    0.000 C:\Users\agraw\CHESS-ENGINE\movegen.py:268(filter_legal)
+   235743    0.237    0.000    0.257    0.000 C:\Users\agraw\CHESS-ENGINE\movegen.py:129(_pawn_moves)
+    87938    0.228    0.000    0.228    0.000 C:\Users\agraw\CHESS-ENGINE\movegen.py:205(is_square_attacked)
+   103834    0.176    0.000    0.232    0.000 C:\Users\agraw\CHESS-ENGINE\board.py:312(unmake_move)
+ 16834/34    0.158    0.000    5.701    0.168 C:\Users\agraw\CHESS-ENGINE\engine.py:241(alpha_beta)

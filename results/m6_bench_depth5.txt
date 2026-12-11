@@ -1,0 +1,10 @@
+none        nodes   998,610  time   45.8s  nps 21,824
+PVS         nodes   699,454  time   28.9s  nps 24,216
+NullMove    nodes   992,391  time   44.0s  nps 22,571
+LMR         nodes   195,523  time   10.5s  nps 18,552
+Aspiration  nodes 1,006,662  time   44.0s  nps 22,884
+all         nodes   138,715  time    7.6s  nps 18,324
+PVS                nodes   699,454  time   26.6s  nps 26,283
+PVS+NullMove       nodes   554,522  time   21.4s  nps 25,887
+PVS+NullMove+LMR   nodes   131,572  time    6.1s  nps 21,458
++Aspiration (all)  nodes   138,715  time    6.8s  nps 20,306

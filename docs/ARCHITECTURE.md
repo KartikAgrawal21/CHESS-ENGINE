@@ -52,12 +52,14 @@ Why not bitboards? A bitboard engine represents each piece set as a 64-bit
 integer and generates moves with shifts and masks. Its advantage comes from
 CPU instructions doing 64 squares at once; in Python every `&`, `<<` or
 popcount is an interpreted operation on an arbitrary-precision integer, so
-most of the advantage disappears. The profile after milestone 2 shows the
-time is spread over interpreted per-move work (move generation, make/unmake,
-evaluation), not concentrated in one routine bitboards would fix. The
-measured plan is: keep the mailbox in Python; if more speed is needed, port
-the core to C++ (where bitboards are the natural choice) and use this Python
-engine's perft/bench/match tools to verify the port.
+most of the advantage disappears. The search profile
+(`results/m6_profile_depth4.txt`) puts about 45% of the time in `evaluate`
+(mostly the per-piece mobility loop), about 20% in move generation plus the
+legality filter, and about 13% in make/unmake. No single routine dominates
+enough that rewriting the board representation in Python would pay for
+itself. The measured plan is: keep the mailbox in Python; if more speed is
+needed, port the core to C++ (where bitboards are the natural choice) and use
+this Python engine's perft/bench/match tools to verify the port.
 
 ## Move generation (`movegen.py`)
 

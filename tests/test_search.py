@@ -24,10 +24,15 @@ def test_mate_in_one():
 
 
 def test_mate_in_two_wac001():
-    e = engine()
+    # Qg6 is a quiet queen sacrifice, so LMR searches it shallower: with LMR
+    # the mate appears at depth 5, without it at depth 3 (a known LMR trade-off;
+    # matches show LMR is still a large net gain, see docs/RESULTS.md).
     b = Board("2rr3k/pp3pp1/1nnqbN1p/3pN3/2pP4/2P3Q1/PPB4P/R4RK1 w - - 0 1")
-    assert move_to_uci(e.search(b, depth=4)) == "g3g6"
+    e = engine()
+    assert move_to_uci(e.search(b, depth=5)) == "g3g6"
     assert e.last_info["score"] >= MATE - 10
+    e = engine(LMR=False)
+    assert move_to_uci(e.search(b, depth=3)) == "g3g6"
 
 
 def test_avoids_being_mated_in_one():

@@ -1,0 +1,1 @@
+bench depth 4: 64828 nodes  3.28 s  19751 nps  TT hit rate 32.3%
