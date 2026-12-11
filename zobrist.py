@@ -69,3 +69,12 @@ def compute_hash(board):
     if board.en_passant is not None:
         h ^= EP_KEYS[board.en_passant & 7]
     return h
+
+
+def compute_pawn_hash(board):
+    """Hash of the pawns only (key for the pawn-structure cache)."""
+    h = 0
+    for sq, piece in enumerate(board.squares):
+        if piece != 0 and piece[1] == PAWN:
+            h ^= ZOBRIST[piece][sq]
+    return h

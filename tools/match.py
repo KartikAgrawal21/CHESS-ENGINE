@@ -137,7 +137,10 @@ def play_game(white, black, fen, args):
             return "1/2-1/2", "max plies", sans, used, nmoves
 
         eng = white if side == WHITE else black
-        if args.movetime:
+        if args.nodes:
+            go = f"nodes {args.nodes}"
+            timeout = 600
+        elif args.movetime:
             go = f"movetime {args.movetime}"
             timeout = args.movetime / 1000 * 20 + 30
         else:
@@ -150,9 +153,12 @@ def play_game(white, black, fen, args):
         except (queue.Empty, RuntimeError):
             return ("0-1" if side == WHITE else "1-0"), f"{eng.name} unresponsive", sans, used, nmoves
         dt = time.perf_counter() - t
+        if args.warn_slow and dt > args.warn_slow:
+            print(f"SLOW {dt:.1f}s {eng.name} [{go}] fen {fen} moves {' '.join(moves)}",
+                  file=sys.stderr, flush=True)
         used[side] += dt
         nmoves[side] += 1
-        if not args.movetime:
+        if not args.movetime and not args.nodes:
             clocks[side] -= dt
             if clocks[side] < 0:
                 return ("0-1" if side == WHITE else "1-0"), f"{eng.name} lost on time", sans, used, nmoves
@@ -184,8 +190,11 @@ def stats(w, d, l):
     se = math.sqrt(var / n)
     lo, hi = s - 1.96 * se, s + 1.96 * se
     los = 0.5 * (1 + math.erf((w - l) / math.sqrt(2 * (w + l)))) if w + l else 0.5
+    # An interval edge at or beyond a 0% / 100% score has no finite Elo.
+    elo_lo = elo_from_score(lo) if lo > 0 else -math.inf
+    elo_hi = elo_from_score(hi) if hi < 1 else math.inf
     return {"n": n, "score": s, "elo": elo_from_score(s),
-            "elo_lo": elo_from_score(lo), "elo_hi": elo_from_score(hi), "los": los}
+            "elo_lo": elo_lo, "elo_hi": elo_hi, "los": los}
 
 
 def sprt_llr(w, d, l, elo0, elo1):
@@ -250,10 +259,13 @@ def main():
     ap.add_argument("--option-b", action="append")
     ap.add_argument("--games", type=int, default=100, help="total games (even)")
     ap.add_argument("--movetime", type=int, help="ms per move")
+    ap.add_argument("--nodes", type=int, help="node budget per move (equal-work matches)")
     ap.add_argument("--tc", default="10+0.1", help="base+inc seconds (if no --movetime)")
     ap.add_argument("--openings", default=DEFAULT_OPENINGS)
     ap.add_argument("--concurrency", type=int, default=4)
     ap.add_argument("--max-plies", type=int, default=300)
+    ap.add_argument("--warn-slow", type=float, default=0,
+                    help="print the position of any move slower than this many seconds")
     ap.add_argument("--sprt", nargs=2, type=float, metavar=("ELO0", "ELO1"))
     ap.add_argument("--pgn", help="write games to this PGN file")
     args = ap.parse_args()

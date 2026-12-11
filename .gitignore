@@ -3,3 +3,4 @@ __pycache__/
 .baseline/
 *.pgn
 results/raw/
+.wt/

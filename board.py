@@ -25,7 +25,8 @@ from board_constants import (
     CASTLE_WK, CASTLE_WQ, CASTLE_BK, CASTLE_BQ, ALL_CASTLING,
     A1, E1, H1, A8, E8, H8, START_FEN,
 )
-from zobrist import ZOBRIST, SIDE_KEY, CASTLE_KEYS, EP_KEYS, compute_hash
+from zobrist import ZOBRIST, SIDE_KEY, CASTLE_KEYS, EP_KEYS, compute_hash, compute_pawn_hash
+from pst import MG, EG, PHASE, full_psqt
 
 PIECE_VALUES = {
     PAWN: 100, KNIGHT: 320, BISHOP: 330,
@@ -58,7 +59,10 @@ class Board:
     king_sq      : {WHITE: sq, BLACK: sq}
     hash         : Zobrist hash of the current position
     hash_history : hashes of every position reached (for repetition)
-    history      : undo stack of (move, captured, ep, castling, halfmove, hash)
+    pawn_hash    : Zobrist hash of the pawns only (pawn-structure cache key)
+    mg, eg, phase: incremental tapered material + piece-square sums (pst.py)
+    history      : undo stack of (move, captured, ep, castling, halfmove,
+                   hash, mg, eg, phase, pawn_hash)
     """
 
     def __init__(self, fen=START_FEN):
@@ -116,6 +120,8 @@ class Board:
         self.history = []
         self.hash = compute_hash(self)
         self.hash_history = [self.hash]
+        self.pawn_hash = compute_pawn_hash(self)
+        self.mg, self.eg, self.phase = full_psqt(self.squares)
 
     def fen(self):
         rows = []
@@ -151,6 +157,8 @@ class Board:
         b.king_sq = dict(self.king_sq)
         b.hash = self.hash
         b.hash_history = self.hash_history[:]
+        b.pawn_hash = self.pawn_hash
+        b.mg, b.eg, b.phase = self.mg, self.eg, self.phase
         b.history = []
         return b
 
@@ -214,27 +222,44 @@ class Board:
         color, ptype = piece
         captured = sq[to_sq]
         h = self.hash
+        mg, eg, ph = self.mg, self.eg, self.phase
 
         self.history.append((move, captured, self.en_passant,
-                             self.castling, self.halfmove, h))
+                             self.castling, self.halfmove, h,
+                             mg, eg, ph, self.pawn_hash))
 
         # Lift the moving piece
         h ^= ZOBRIST[piece][from_sq]
+        mg -= MG[piece][from_sq]
+        eg -= EG[piece][from_sq]
         sq[from_sq] = EMPTY
 
         # Captures (en passant removes a pawn that is not on to_sq)
+        cap_sq = to_sq
         if ptype == PAWN and to_sq == self.en_passant:
             cap_sq = to_sq + (8 if color == WHITE else -8)
             captured = sq[cap_sq]
             sq[cap_sq] = EMPTY
+        if captured != EMPTY:
             h ^= ZOBRIST[captured][cap_sq]
-        elif captured != EMPTY:
-            h ^= ZOBRIST[captured][to_sq]
+            mg -= MG[captured][cap_sq]
+            eg -= EG[captured][cap_sq]
+            ph -= PHASE[captured]
+            if captured[1] == PAWN:
+                self.pawn_hash ^= ZOBRIST[captured][cap_sq]
 
         # Drop the piece (or the promoted piece) on to_sq
         placed = (color, promo) if promo else piece
         sq[to_sq] = placed
         h ^= ZOBRIST[placed][to_sq]
+        mg += MG[placed][to_sq]
+        eg += EG[placed][to_sq]
+        if promo:
+            ph += PHASE[placed]
+        if ptype == PAWN:
+            self.pawn_hash ^= ZOBRIST[piece][from_sq]
+            if not promo:
+                self.pawn_hash ^= ZOBRIST[piece][to_sq]
 
         # King moves: track the king, and move the rook when castling
         if ptype == KING:
@@ -250,6 +275,8 @@ class Board:
                 sq[rook_to] = rook
                 sq[rook_from] = EMPTY
                 h ^= ZOBRIST[rook][rook_from] ^ ZOBRIST[rook][rook_to]
+                mg += MG[rook][rook_to] - MG[rook][rook_from]
+                eg += EG[rook][rook_to] - EG[rook][rook_from]
 
         # Castling rights
         old_rights = self.castling
@@ -279,13 +306,15 @@ class Board:
         h ^= SIDE_KEY
         self.hash = h
         self.hash_history.append(h)
+        self.mg, self.eg, self.phase = mg, eg, ph
         return captured
 
     def unmake_move(self):
         """Revert the last move made with make_move."""
         if not self.history:
             return
-        move, captured, ep, castling, halfmove, h = self.history.pop()
+        (move, captured, ep, castling, halfmove, h,
+         self.mg, self.eg, self.phase, self.pawn_hash) = self.history.pop()
         self.hash_history.pop()
         from_sq, to_sq, promo = move
         color = -self.turn
@@ -322,7 +351,8 @@ class Board:
     def make_null(self):
         """Pass the turn (used by null-move pruning). Never call when in check."""
         self.history.append((None, EMPTY, self.en_passant,
-                             self.castling, self.halfmove, self.hash))
+                             self.castling, self.halfmove, self.hash,
+                             self.mg, self.eg, self.phase, self.pawn_hash))
         h = self.hash
         if self.en_passant is not None:
             h ^= EP_KEYS[self.en_passant & 7]
@@ -334,7 +364,7 @@ class Board:
         self.hash_history.append(h)
 
     def unmake_null(self):
-        _, _, ep, castling, halfmove, h = self.history.pop()
+        _, _, ep, castling, halfmove, h, _, _, _, _ = self.history.pop()
         self.hash_history.pop()
         self.turn = -self.turn
         self.en_passant = ep
