@@ -32,7 +32,7 @@ some GUIs need a one-line `engine.bat` containing that command). UCI options:
 |---|---|---|
 | Hash | 32 | transposition table size in MB |
 | OwnBook | true | use the built-in opening book |
-| PVS, NullMove, LMR, Aspiration, Killers, History | see `engine.py` | search features (for experiments) |
+| PVS, NullMove, LMR, Aspiration, Killers, History | true | search features (switch off for experiments) |
 
 ## Features
 
@@ -51,7 +51,21 @@ some GUIs need a one-line `engine.bat` containing that command). UCI options:
 
 ## Measured results
 
-RESULTS_PLACEHOLDER
+| Comparison (this machine, fast time control) | Games | Elo difference (95% CI) |
+|---|---|---|
+| Final vs original engine (v0), equal time 500 ms/move | 200 | **+619** (+522 … +845) |
+| Final vs v0 with 4× time odds for v0 | 100 | **+449** (+349 … +660) |
+| New evaluation vs previous evaluation, equal time | 200 | +212 (+162 … +272) |
+| PVS + null move + LMR + aspiration vs none | 200 | +72 (+28 … +119) |
+
+| Speed | Original | Now |
+|---|---|---|
+| Perft, start position | ~77k nodes/s | ~709k nodes/s |
+| Search | 1.6k–2.9k nodes/s | ~20k nodes/s |
+
+Correctness: perft matches all 7 reference positions; the original engine's
+incremental hash diverged in 50 of 150 random games (promotions and en
+passant), the current one in none.
 
 All numbers come from `results/` and were produced with the commands in
 [docs/RESULTS.md](docs/RESULTS.md). Elo values are **differences between

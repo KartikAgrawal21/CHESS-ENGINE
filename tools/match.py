@@ -47,6 +47,7 @@ DEFAULT_OPENINGS = os.path.join(ROOT, "tools", "openings.txt")
 class UciEngine:
     def __init__(self, cmd, options, name):
         self.name = name
+        self.movetime = None
         self.proc = subprocess.Popen(
             shlex.split(cmd, posix=(os.name != "nt")), cwd=ROOT,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -141,8 +142,9 @@ def play_game(white, black, fen, args):
             go = f"nodes {args.nodes}"
             timeout = 600
         elif args.movetime:
-            go = f"movetime {args.movetime}"
-            timeout = args.movetime / 1000 * 20 + 30
+            mt = eng.movetime or args.movetime
+            go = f"movetime {mt}"
+            timeout = mt / 1000 * 20 + 30
         else:
             go = (f"wtime {int(clocks[WHITE] * 1000)} btime {int(clocks[-WHITE] * 1000)} "
                   f"winc {int(args.inc * 1000)} binc {int(args.inc * 1000)}")
@@ -259,6 +261,7 @@ def main():
     ap.add_argument("--option-b", action="append")
     ap.add_argument("--games", type=int, default=100, help="total games (even)")
     ap.add_argument("--movetime", type=int, help="ms per move")
+    ap.add_argument("--movetime-b", type=int, help="ms per move for engine B (time odds)")
     ap.add_argument("--nodes", type=int, help="node budget per move (equal-work matches)")
     ap.add_argument("--tc", default="10+0.1", help="base+inc seconds (if no --movetime)")
     ap.add_argument("--openings", default=DEFAULT_OPENINGS)
@@ -291,6 +294,7 @@ def main():
             return
         a = UciEngine(args.engine_a, opt_a, args.name_a)
         b = UciEngine(args.engine_b, opt_b, args.name_b)
+        b.movetime = args.movetime_b
         try:
             for a_white in (True, False):
                 white, black = (a, b) if a_white else (b, a)
