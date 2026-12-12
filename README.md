@@ -13,7 +13,7 @@ the commit history follows the milestones below.
 
 ```
 python main.py                 # play against the engine in the terminal
-python uci.py                  # UCI engine for a chess GUI
+python uci.py                  # UCI engine for a chess GUI (Windows: run_uci.bat)
 python -m pytest               # correctness tests (~20 s); add -m slow for deep perft
 python perft.py 4              # move-generator check from the start position
 python bench.py 4              # speed benchmark
@@ -56,7 +56,8 @@ some GUIs need a one-line `engine.bat` containing that command). UCI options:
 | Final vs original engine (v0), equal time 500 ms/move | 200 | **+619** (+522 … +845) |
 | Final vs v0 with 4× time odds for v0 | 100 | **+449** (+349 … +660) |
 | New evaluation vs previous evaluation, equal time | 200 | +212 (+162 … +272) |
-| PVS + null move + LMR + aspiration vs none | 200 | +72 (+28 … +119) |
+| PVS + null move + LMR + aspiration vs none, 200 ms/move | 200 | +72 (+28 … +119) |
+| same, 1000 ms/move | 100 | +139 (+79 … +208) |
 
 | Speed | Original | Now |
 |---|---|---|
@@ -71,6 +72,32 @@ All numbers come from `results/` and were produced with the commands in
 [docs/RESULTS.md](docs/RESULTS.md). Elo values are **differences between
 versions of this engine** at a fast time control on one machine, not ratings
 on any public list.
+
+## Known limitations and next steps
+
+Found by measurement, in rough order of expected payoff:
+
+* **Speed.** About 20k nodes/s, and `evaluate` is ~45% of search time
+  (mobility loop). Quiescence is ~90% of the nodes in tactical positions and
+  does not use the transposition table. A C++ port of the core is the large
+  step; the perft suite, `bench.py` and `tools/match.py` are the harness to
+  verify it (see `docs/ARCHITECTURE.md`).
+* **Quiescence** has no static exchange evaluation (SEE), so losing captures
+  are searched, and no TT probe.
+* **Search** has no futility/razoring pruning, no singular extensions, no
+  countermove heuristic, and a fixed null-move reduction.
+* **Evaluation** weights are hand-set (PeSTO tables + guessed term weights),
+  not tuned; no knight outposts, threats, or space terms.
+* **Opening book** is 28 lines (277 positions), no weights.
+* **Draws** in search: repetition, fifty-move rule; insufficient material is
+  only handled in the evaluation (scaled towards zero), not as an exact draw.
+* **Measurements** were taken at fast time controls (0.2-1 s per move) on one
+  machine against versions of this engine only; there is no rating against
+  independent engines.
+
+Memory: the UCI process uses about 21 MB with the default 32 MB hash after a
+10 s search (36 MB with `Hash` = 256); the table allocates entries as the
+search fills them.
 
 ## Documentation
 

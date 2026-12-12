@@ -8,6 +8,13 @@ differences between versions of this engine under the stated conditions,
 Methodology: [TESTING.md](TESTING.md). Unless stated otherwise matches use the
 80 openings of `tools/openings.txt`, each played with both colours.
 
+## 0. Memory
+
+UCI process working set (Windows), default 32 MB hash: 17 MB idle, 21 MB after
+a 10 s search; with `Hash` = 256: 32 MB idle, 36 MB after. The table is a
+preallocated list of pointers and entries are created as the search stores
+them, so it stays small at this engine's speed.
+
 ## 1. Correctness
 
 | Check | Result |
@@ -79,6 +86,21 @@ combination beats LMR alone by +72. They interact: PVS produces null-window
 allowed, and LMR's reduced searches are null-window searches. All four are on
 by default. Known cost: LMR finds the quiet queen sacrifice of WAC.001 at
 depth 5 instead of 3 (see `tests/test_search.py`).
+
+### Longer time control check
+
+All four features (the defaults) vs all four off, 100 games, **1000 ms/move**:
++58 =22 −20, **+139 Elo (95% CI +79 … +208)**. The benefit grows with search
+time (+72 at 200 ms). The log contains a few moves of ~32 s that hit both
+engines at the same moment: a pause of the whole machine, not an engine
+problem; the engines time themselves, so results are not affected, but the
+"average time per move" in that file is inflated.
+
+```
+python tools/match.py --engine-a "python uci.py" --engine-b "python uci.py" \
+    --option-b PVS=false --option-b NullMove=false --option-b LMR=false \
+    --option-b Aspiration=false --games 100 --movetime 1000 --concurrency 12
+```
 
 ## 5. Final engine vs the original engine (v0-baseline)
 
